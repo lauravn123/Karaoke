@@ -37,7 +37,6 @@ dependencies {
     implementation("androidx.media3:media3-ui:1.4.0")
 
     // Lõi tìm kiếm & bóc link YouTube trực tiếp trên máy
-    implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.24.2")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
 }
