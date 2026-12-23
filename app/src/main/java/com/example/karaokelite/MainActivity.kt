@@ -72,9 +72,8 @@ fun KaraokeScreen() {
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
 
     fun loadVideoInWebView(videoId: String) {
-        val embedUrl =
-            "https://www.youtube-nocookie.com/embed/$videoId?autoplay=1&playsinline=1&rel=0&enablejsapi=1"
-        webViewRef?.loadUrl(embedUrl)
+        val watchUrl = "https://m.youtube.com/watch?v=$videoId"
+        webViewRef?.loadUrl(watchUrl)
     }
 
     fun openExternalPlayer(videoId: String) {
@@ -140,7 +139,6 @@ fun KaraokeScreen() {
     }
 
     Row(modifier = Modifier.fillMaxSize().background(Color(0xFF0F1115))) {
-        // KHU VỰC PHÁT VIDEO (Trái)
         Box(modifier = Modifier.weight(if (showSidebar) 0.68f else 1f).fillMaxHeight()) {
             AndroidView(
                 factory = { ctx ->
@@ -155,6 +153,14 @@ fun KaraokeScreen() {
                             "Mozilla/5.0 (Linux; Android 14; SM-X216B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
                         webChromeClient = WebChromeClient()
                         webViewClient = object : WebViewClient() {
+                            override fun shouldOverrideUrlLoading(
+                                view: WebView?,
+                                request: android.webkit.WebResourceRequest?
+                            ): Boolean {
+                                val host = request?.url?.host.orEmpty()
+                                return !(host.contains("youtube.com") || host.contains("googlevideo.com") || host.contains("ytimg.com"))
+                            }
+
                             override fun onPageFinished(view: WebView?, url: String?) {
                                 super.onPageFinished(view, url)
                                 view?.evaluateJavascript(
@@ -223,7 +229,6 @@ fun KaraokeScreen() {
             }
         }
 
-        // THANH BÊN LỀ (Phải)
         if (showSidebar) {
             Column(
                 modifier = Modifier
