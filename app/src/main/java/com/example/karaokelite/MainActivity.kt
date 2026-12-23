@@ -6,7 +6,6 @@ import android.net.Uri
 import android.os.Bundle
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
-import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -64,7 +63,7 @@ fun KaraokeScreen() {
     var searchQuery by remember { mutableStateOf("") }
     var isSearching by remember { mutableStateOf(false) }
 
-    var showKeyDialog by remember { mutableStateOf(YouTubeExtractor.getApiKey().isBlank()) }
+    var showKeyDialog by remember { mutableStateOf(false) }
     var keyInput by remember { mutableStateOf(YouTubeExtractor.getApiKey()) }
 
     var searchResults by remember { mutableStateOf<List<KaraokeItem>>(emptyList()) }
@@ -73,12 +72,12 @@ fun KaraokeScreen() {
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
 
     fun loadVideoInWebView(videoId: String) {
-        val watchUrl = "[https://m.youtube.com/watch?v=$videoId](https://m.youtube.com/watch?v=$videoId)"
+        val watchUrl = "https://m.youtube.com/watch?v=$videoId"
         webViewRef?.loadUrl(watchUrl)
     }
 
     fun openExternalPlayer(videoId: String) {
-        val url = "[https://www.youtube.com/watch?v=$videoId](https://www.youtube.com/watch?v=$videoId)"
+        val url = "https://www.youtube.com/watch?v=$videoId"
         val braveIntent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
             setPackage("com.brave.browser")
         }
@@ -103,12 +102,12 @@ fun KaraokeScreen() {
 
     if (showKeyDialog) {
         AlertDialog(
-            onDismissRequest = { if (YouTubeExtractor.getApiKey().isNotBlank()) showKeyDialog = false },
+            onDismissRequest = { showKeyDialog = false },
             title = { Text("Cài đặt YouTube API Key") },
             text = {
                 Column {
                     Text(
-                        "Dán API Key của YouTube Data API v3 để tìm bài trực tiếp trong app.",
+                        "Dán API Key của YouTube Data API v3 (bắt đầu bằng AIza...).",
                         fontSize = 13.sp,
                         color = Color(0xFF94A3B8)
                     )
@@ -132,9 +131,7 @@ fun KaraokeScreen() {
                 }
             },
             dismissButton = {
-                if (YouTubeExtractor.getApiKey().isNotBlank()) {
-                    TextButton(onClick = { showKeyDialog = false }) { Text("Đóng") }
-                }
+                TextButton(onClick = { showKeyDialog = false }) { Text("Đóng") }
             }
         )
     }
@@ -154,14 +151,6 @@ fun KaraokeScreen() {
                             "Mozilla/5.0 (Linux; Android 14; SM-X216B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
                         webChromeClient = WebChromeClient()
                         webViewClient = object : WebViewClient() {
-                            override fun shouldOverrideUrlLoading(
-                                view: WebView?,
-                                request: WebResourceRequest?
-                            ): Boolean {
-                                val host = request?.url?.host.orEmpty()
-                                return !(host.contains("youtube.com") || host.contains("googlevideo.com") || host.contains("ytimg.com"))
-                            }
-
                             override fun onPageFinished(view: WebView?, url: String?) {
                                 super.onPageFinished(view, url)
                                 view?.evaluateJavascript(
@@ -192,12 +181,25 @@ fun KaraokeScreen() {
             )
 
             if (currentSong == null) {
-                Text(
-                    text = "Tìm & ghim bài karaoke ở thanh bên để bắt đầu",
-                    color = Color.White.copy(alpha = 0.7f),
-                    fontSize = 18.sp,
-                    modifier = Modifier.align(Alignment.Center)
-                )
+                Column(
+                    modifier = Modifier.align(Alignment.Center).padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        text = "Tìm & ghim bài karaoke ở thanh bên để bắt đầu",
+                        color = Color.White.copy(alpha = 0.8f),
+                        fontSize = 18.sp
+                    )
+                    if (YouTubeExtractor.getApiKey().isBlank()) {
+                        Spacer(Modifier.height(12.dp))
+                        Button(onClick = {
+                            keyInput = YouTubeExtractor.getApiKey()
+                            showKeyDialog = true
+                        }) {
+                            Text("Nhập YouTube API Key")
+                        }
+                    }
+                }
             }
 
             Row(
