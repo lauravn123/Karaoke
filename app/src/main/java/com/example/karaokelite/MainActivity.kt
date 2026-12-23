@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -72,12 +73,12 @@ fun KaraokeScreen() {
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
 
     fun loadVideoInWebView(videoId: String) {
-        val watchUrl = "https://m.youtube.com/watch?v=$videoId"
+        val watchUrl = "[https://m.youtube.com/watch?v=$videoId](https://m.youtube.com/watch?v=$videoId)"
         webViewRef?.loadUrl(watchUrl)
     }
 
     fun openExternalPlayer(videoId: String) {
-        val url = "https://www.youtube.com/watch?v=$videoId"
+        val url = "[https://www.youtube.com/watch?v=$videoId](https://www.youtube.com/watch?v=$videoId)"
         val braveIntent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
             setPackage("com.brave.browser")
         }
@@ -155,7 +156,7 @@ fun KaraokeScreen() {
                         webViewClient = object : WebViewClient() {
                             override fun shouldOverrideUrlLoading(
                                 view: WebView?,
-                                request: android.webkit.WebResourceRequest?
+                                request: WebResourceRequest?
                             ): Boolean {
                                 val host = request?.url?.host.orEmpty()
                                 return !(host.contains("youtube.com") || host.contains("googlevideo.com") || host.contains("ytimg.com"))
