@@ -29,12 +29,10 @@ object YouTubeExtractor {
         .followRedirects(true)
         .build()
 
-    // Danh sách ứng viên để người dùng chọn/thử nhanh (không cứng api.piped.ly)
     val presetServers = listOf(
         "https://pipedapi.kavin.rocks",
         "https://pipedapi.adminforge.de",
         "https://pipedapi.r4fo.com",
-        "https://api.piped.yt",
         "https://yewtu.be",
         "https://inv.nadeko.net"
     )
@@ -82,15 +80,39 @@ object YouTubeExtractor {
         }
     }
 
+    private fun fetchDynamicPipedInstances(): List<String> {
+        return try {
+            val raw = getRaw("https://piped-instances.kavin.rocks/")
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val apiUrl = obj.optString("api_url", "").trim().removeSuffix("/")
+                    if (apiUrl.startsWith("https://")) add(apiUrl)
+                }
+            }.distinct().take(8)
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
     private fun isInvidious(base: String): Boolean {
         return base.contains("inv", ignoreCase = true) || base.contains("yewtu", ignoreCase = true)
+    }
+
+    private fun buildCandidates(): List<String> {
+        val dynamicServers = fetchDynamicPipedInstances()
+        return (listOf(currentBaseUrl) + dynamicServers + presetServers)
+            .map { it.trim().removeSuffix("/") }
+            .filter { it.isNotBlank() }
+            .distinct()
     }
 
     suspend fun searchKaraoke(query: String): List<KaraokeItem> = withContext(Dispatchers.IO) {
         val finalQuery = if (query.contains("karaoke", ignoreCase = true)) query else "$query karaoke"
         val encoded = URLEncoder.encode(finalQuery, "UTF-8")
 
-        val candidates = listOf(currentBaseUrl) + presetServers.filter { it != currentBaseUrl }
+        val candidates = buildCandidates()
         var lastError: Exception? = null
 
         for (base in candidates) {
@@ -154,53 +176,3 @@ object YouTubeExtractor {
             }
         }
         return results
-    }
-
-    suspend fun getPlayableStreamUrl(videoIdOrUrl: String): String? = withContext(Dispatchers.IO) {
-        val videoId = if (videoIdOrUrl.contains("v=")) {
-            videoIdOrUrl.substringAfter("v=").substringBefore("&")
-        } else {
-            videoIdOrUrl
-        }
-
-        val candidates = listOf(currentBaseUrl) + presetServers.filter { it != currentBaseUrl }
-        for (base in candidates) {
-            try {
-                if (isInvidious(base)) {
-                    val raw = getRaw("$base/api/v1/videos/$videoId")
-                    val root = JSONObject(raw)
-                    val formats = root.optJSONArray("formatStreams") ?: JSONArray()
-                    for (i in 0 until formats.length()) {
-                        val f = formats.optJSONObject(i) ?: continue
-                        val u = f.optString("url", "")
-                        if (u.isNotBlank()) return@withContext u
-                    }
-                    val hls = root.optString("hlsUrl", "")
-                    if (hls.isNotBlank()) return@withContext hls
-                } else {
-                    val raw = getRaw("$base/streams/$videoId")
-                    val root = JSONObject(raw)
-                    val videoStreams = root.optJSONArray("videoStreams") ?: JSONArray()
-                    var bestUrl: String? = null
-                    var bestHeight = -1
-                    for (i in 0 until videoStreams.length()) {
-                        val s = videoStreams.optJSONObject(i) ?: continue
-                        if (!s.optBoolean("videoOnly", true)) {
-                            val u = s.optString("url", "")
-                            val h = s.optInt("height", 0)
-                            if (u.isNotBlank() && h > bestHeight) {
-                                bestHeight = h
-                                bestUrl = u
-                            }
-                        }
-                    }
-                    if (bestUrl != null) return@withContext bestUrl
-                    val hls = root.optString("hls", "")
-                    if (hls.isNotBlank()) return@withContext hls
-                }
-            } catch (_: Exception) {
-            }
-        }
-        null
-    }
-}
