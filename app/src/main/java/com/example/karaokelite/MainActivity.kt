@@ -103,23 +103,21 @@ fun KaraokeScreen() {
         ytm-slim-video-metadata-section-renderer,
         ytm-structured-description-content-renderer,
         .watch-below-the-player { display: none !important; }
-        html, body, ytm-app, #app, ytm-watch, .watch-content,
-        ytm-watch-flexy, #player-container-id {
+        html, body, ytm-app, #app, ytm-watch, .watch-content, ytm-watch-flexy {
             margin: 0 !important; padding: 0 !important;
             width: 100% !important; height: 100% !important;
             max-width: 100% !important; max-height: 100% !important;
-            display: block !important; background: #000 !important; overflow: hidden !important;
         }
-        #player-control-container, .player-container, ytm-player,
-        .html5-video-player {
-            position: fixed !important; inset: 0 !important;
-            width: 100% !important; height: 100% !important;
-            max-width: 100% !important; max-height: 100% !important;
-            z-index: 9999 !important; background: #000 !important;
+        #player-control-container, .player-container, ytm-player {
+            position: relative !important;
+            width: 100% !important; height: 100vh !important;
+            max-height: 100vh !important;
         }
         video {
+            position: relative !important;
             width: 100% !important; height: 100% !important;
-            object-fit: contain !important; background: #000 !important;
+            object-fit: contain !important;
+            opacity: 1 !important; visibility: visible !important;
         }
     """.trimIndent()
 
@@ -134,42 +132,26 @@ fun KaraokeScreen() {
             """
             (function() {
                 window.__karaokeFullMode = $fullMode;
-                window.__karaokeCss = `$encodedCss`;
                 var styleId = 'karaoke-full-style';
-
-                function applyCss() {
-                    var existing = document.getElementById(styleId);
-                    if (window.__karaokeFullMode) {
-                        if (!existing) {
-                            var s = document.createElement('style');
-                            s.id = styleId;
-                            s.textContent = window.__karaokeCss;
-                            (document.head || document.documentElement).appendChild(s);
-                        }
-                    } else if (existing) {
-                        existing.remove();
+                var existing = document.getElementById(styleId);
+                if (window.__karaokeFullMode) {
+                    if (!existing) {
+                        var s = document.createElement('style');
+                        s.id = styleId;
+                        s.textContent = `$encodedCss`;
+                        (document.head || document.documentElement).appendChild(s);
                     }
+                } else if (existing) {
+                    existing.remove();
                 }
 
-                function forcePlayAndAudio() {
-                    applyCss();
-                    var selectors = [
-                        'button[aria-label*="Unmute"]',
-                        'button[aria-label*="Bật âm thanh"]',
-                        'button[aria-label*="unmute"]',
-                        'button[aria-label*="mute" i]',
-                        '.ytp-unmute',
-                        '.ytp-mute-button[aria-pressed="true"]',
-                        '.player-volume-button',
-                        '.ytm-autonav-toggle-button-container button'
-                    ];
-                    for (var i = 0; i < selectors.length; i++) {
-                        var btn = document.querySelector(selectors[i]);
-                        if (btn && (btn.getAttribute('aria-pressed') === 'true' || /unmute|bật âm/i.test(btn.getAttribute('aria-label') || ''))) {
-                            try { btn.click(); } catch(e) {}
-                        }
+                function unmuteAndPlay() {
+                    var unmuteBtn = document.querySelector(
+                        'button[aria-label*="Unmute"], button[aria-label*="Bật âm thanh"], .ytp-unmute, .ytp-mute-button[aria-pressed="true"]'
+                    );
+                    if (unmuteBtn) {
+                        try { unmuteBtn.click(); } catch(e) {}
                     }
-
                     var vids = document.getElementsByTagName('video');
                     for (var j = 0; j < vids.length; j++) {
                         var v = vids[j];
@@ -192,28 +174,10 @@ fun KaraokeScreen() {
                     }
                 }
 
-                forcePlayAndAudio();
-
-                if (!window.__karaokeObserver) {
-                    window.__karaokeObserver = new MutationObserver(function() {
-                        forcePlayAndAudio();
-                    });
-                    window.__karaokeObserver.observe(document.documentElement || document.body, {
-                        childList: true,
-                        subtree: true
-                    });
-                }
-
-                if (window.__karaokeTimer) clearInterval(window.__karaokeTimer);
-                var count = 0;
-                window.__karaokeTimer = setInterval(function() {
-                    forcePlayAndAudio();
-                    count++;
-                    if (count >= 30) {
-                        clearInterval(window.__karaokeTimer);
-                        window.__karaokeTimer = null;
-                    }
-                }, 400);
+                unmuteAndPlay();
+                setTimeout(unmuteAndPlay, 800);
+                setTimeout(unmuteAndPlay, 2000);
+                setTimeout(unmuteAndPlay, 4000);
             })();
             """.trimIndent(),
             null
@@ -315,7 +279,6 @@ fun KaraokeScreen() {
                             ViewGroup.LayoutParams.MATCH_PARENT,
                             ViewGroup.LayoutParams.MATCH_PARENT
                         )
-                        setBackgroundColor(android.graphics.Color.BLACK)
                         settings.javaScriptEnabled = true
                         settings.domStorageEnabled = true
                         settings.databaseEnabled = true
@@ -331,7 +294,6 @@ fun KaraokeScreen() {
                                 }
                                 customView = view
                                 customViewCallback = callback
-                                post { injectPlayerEnhancements(this@apply, true) }
                             }
 
                             override fun onHideCustomView() {
@@ -345,11 +307,6 @@ fun KaraokeScreen() {
                             ): Boolean {
                                 val host = request?.url?.host.orEmpty()
                                 return !(host.contains("youtube.com") || host.contains("googlevideo.com") || host.contains("ytimg.com"))
-                            }
-
-                            override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
-                                super.doUpdateVisitedHistory(view, url, isReload)
-                                injectPlayerEnhancements(view, defaultFullPlayer)
                             }
 
                             override fun onPageFinished(view: WebView?, url: String?) {
@@ -380,9 +337,7 @@ fun KaraokeScreen() {
                             )
                         }
                     },
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(Color.Black)
+                    modifier = Modifier.fillMaxSize()
                 )
             }
 
