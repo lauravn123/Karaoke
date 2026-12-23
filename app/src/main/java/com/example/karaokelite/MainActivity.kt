@@ -1,5 +1,6 @@
 package com.example.karaokelite
 
+import android.net.Uri
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -34,7 +35,7 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        YouTubeExtractor.init()
+        YouTubeExtractor.init(this)
         setContent {
             MaterialTheme(colorScheme = darkColorScheme()) {
                 KaraokeScreen()
@@ -50,7 +51,7 @@ fun KaraokeScreen() {
     val scope = rememberCoroutineScope()
 
     var showSidebar by remember { mutableStateOf(true) }
-    var activeTab by remember { mutableIntStateOf(0) } // 0: Tìm kiếm, 1: Danh sách chờ
+    var activeTab by remember { mutableIntStateOf(0) }
     var searchQuery by remember { mutableStateOf("") }
     var isSearching by remember { mutableStateOf(false) }
     var isLoadingStream by remember { mutableStateOf(false) }
@@ -70,9 +71,9 @@ fun KaraokeScreen() {
             isLoadingStream = true
             try {
                 val streamUrl = YouTubeExtractor.getPlayableStreamUrl(item.url)
-                if (streamUrl != null) {
+                if (!streamUrl.isNullOrBlank()) {
                     currentSong = item
-                    exoPlayer.setMediaItem(MediaItem.fromUri(streamUrl))
+                    exoPlayer.setMediaItem(MediaItem.fromUri(Uri.parse(streamUrl)))
                     exoPlayer.prepare()
                     exoPlayer.play()
                 } else {
@@ -109,7 +110,6 @@ fun KaraokeScreen() {
     }
 
     Row(modifier = Modifier.fillMaxSize().background(Color(0xFF0F1115))) {
-        // KHU VỰC PHÁT VIDEO (Trái)
         Box(modifier = Modifier.weight(if (showSidebar) 0.68f else 1f).fillMaxHeight()) {
             AndroidView(
                 factory = { ctx ->
@@ -121,7 +121,6 @@ fun KaraokeScreen() {
                 modifier = Modifier.fillMaxSize()
             )
 
-            // Hiển thị thông báo khi chưa phát hoặc đang tải
             if (currentSong == null && !isLoadingStream) {
                 Text(
                     text = "Tìm & ghim bài karaoke ở thanh bên để bắt đầu",
@@ -138,7 +137,6 @@ fun KaraokeScreen() {
                 )
             }
 
-            // Nút Ẩn/Hiện Sidebar + Qua bài
             Row(
                 modifier = Modifier.align(Alignment.TopEnd).padding(12.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -162,7 +160,6 @@ fun KaraokeScreen() {
             }
         }
 
-        // THANH BÊN LỀ (Phải): Tìm kiếm & Danh sách chờ
         if (showSidebar) {
             Column(
                 modifier = Modifier
@@ -171,7 +168,6 @@ fun KaraokeScreen() {
                     .background(Color(0xFF171A21))
                     .padding(12.dp)
             ) {
-                // Tab chuyển đổi giữa Tìm kiếm và Hàng chờ
                 TabRow(selectedTabIndex = activeTab, containerColor = Color(0xFF171A21)) {
                     Tab(
                         selected = activeTab == 0,
@@ -188,7 +184,6 @@ fun KaraokeScreen() {
                 Spacer(Modifier.height(10.dp))
 
                 if (activeTab == 0) {
-                    // Ô tìm kiếm
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         OutlinedTextField(
                             value = searchQuery,
@@ -272,7 +267,6 @@ fun KaraokeScreen() {
                         }
                     }
                 } else {
-                    // DANH SÁCH CHỜ
                     if (queue.isEmpty()) {
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             Text("Danh sách trống", color = Color(0xFF94A3B8))
@@ -307,7 +301,6 @@ fun KaraokeScreen() {
                                             fontSize = 11.sp
                                         )
                                     }
-                                    // Nút Ưu tiên (Đẩy lên đầu hàng chờ)
                                     if (index > 0) {
                                         IconButton(onClick = {
                                             val moved = queue.removeAt(index)
@@ -316,7 +309,6 @@ fun KaraokeScreen() {
                                             Icon(Icons.Default.VerticalAlignTop, contentDescription = "Ưu tiên", tint = Color(0xFFFBBF24))
                                         }
                                     }
-                                    // Nút Xóa
                                     IconButton(onClick = { queue.removeAt(index) }) {
                                         Icon(Icons.Default.Delete, contentDescription = "Xóa", tint = Color(0xFFF87171))
                                     }
