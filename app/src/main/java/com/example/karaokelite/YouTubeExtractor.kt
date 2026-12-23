@@ -34,7 +34,9 @@ object YouTubeExtractor {
         "https://pipedapi.adminforge.de",
         "https://pipedapi.r4fo.com",
         "https://yewtu.be",
-        "https://inv.nadeko.net"
+        "https://inv.nadeko.net",
+        "https://invidious.nerdvpn.de",
+        "https://invidious.privacyredirect.com"
     )
 
     private var currentBaseUrl: String = presetServers.first()
@@ -65,8 +67,9 @@ object YouTubeExtractor {
     private fun getRaw(url: String): String {
         val req = Request.Builder()
             .url(url)
-            .header("User-Agent", "Mozilla/5.0 (Android 14; Mobile; rv:126.0) Gecko/126.0 Firefox/126.0")
-            .header("Accept", "application/json")
+            .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+            .header("Accept", "application/json, text/plain, */*")
+            .header("Accept-Language", "vi-VN,vi;q=0.9,en-US;q=0.8,en;q=0.7")
             .build()
 
         client.newCall(req).execute().use { resp ->
@@ -113,7 +116,7 @@ object YouTubeExtractor {
         val encoded = URLEncoder.encode(finalQuery, "UTF-8")
 
         val candidates = buildCandidates()
-        var lastError: Exception? = null
+        val errors = mutableListOf<String>()
 
         for (base in candidates) {
             try {
@@ -129,10 +132,10 @@ object YouTubeExtractor {
                     return@withContext parsed
                 }
             } catch (e: Exception) {
-                lastError = e
+                errors.add(e.message ?: "lỗi")
             }
         }
-        throw lastError ?: IOException("Không tìm thấy kết quả từ máy chủ nào")
+        throw IOException(errors.lastOrNull() ?: "Không tìm thấy kết quả từ máy chủ nào")
     }
 
     private fun parseSearch(raw: String, invidious: Boolean): List<KaraokeItem> {
