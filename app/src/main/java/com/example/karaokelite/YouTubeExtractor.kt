@@ -176,3 +176,53 @@ object YouTubeExtractor {
             }
         }
         return results
+    }
+
+    suspend fun getPlayableStreamUrl(videoIdOrUrl: String): String? = withContext(Dispatchers.IO) {
+        val videoId = if (videoIdOrUrl.contains("v=")) {
+            videoIdOrUrl.substringAfter("v=").substringBefore("&")
+        } else {
+            videoIdOrUrl
+        }
+
+        val candidates = buildCandidates()
+        for (base in candidates) {
+            try {
+                if (isInvidious(base)) {
+                    val raw = getRaw("$base/api/v1/videos/$videoId")
+                    val root = JSONObject(raw)
+                    val formats = root.optJSONArray("formatStreams") ?: JSONArray()
+                    for (i in 0 until formats.length()) {
+                        val f = formats.optJSONObject(i) ?: continue
+                        val u = f.optString("url", "")
+                        if (u.isNotBlank()) return@withContext u
+                    }
+                    val hls = root.optString("hlsUrl", "")
+                    if (hls.isNotBlank()) return@withContext hls
+                } else {
+                    val raw = getRaw("$base/streams/$videoId")
+                    val root = JSONObject(raw)
+                    val videoStreams = root.optJSONArray("videoStreams") ?: JSONArray()
+                    var bestUrl: String? = null
+                    var bestHeight = -1
+                    for (i in 0 until videoStreams.length()) {
+                        val s = videoStreams.optJSONObject(i) ?: continue
+                        if (!s.optBoolean("videoOnly", true)) {
+                            val u = s.optString("url", "")
+                            val h = s.optInt("height", 0)
+                            if (u.isNotBlank() && h > bestHeight) {
+                                bestHeight = h
+                                bestUrl = u
+                            }
+                        }
+                    }
+                    if (bestUrl != null) return@withContext bestUrl
+                    val hls = root.optString("hls", "")
+                    if (hls.isNotBlank()) return@withContext hls
+                }
+            } catch (_: Exception) {
+            }
+        }
+        null
+    }
+}
