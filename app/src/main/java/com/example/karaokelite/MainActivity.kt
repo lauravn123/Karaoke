@@ -4,13 +4,18 @@ import android.annotation.SuppressLint
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.view.View
+import android.view.ViewGroup
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -71,7 +76,26 @@ fun KaraokeScreen() {
     var currentSong by remember { mutableStateOf<KaraokeItem?>(null) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
 
+    var customView by remember { mutableStateOf<View?>(null) }
+    var customViewCallback by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
+
+    fun exitFullscreen() {
+        val view = customView
+        if (view != null) {
+            (view.parent as? ViewGroup)?.removeView(view)
+            customView = null
+            customViewCallback?.onCustomViewHidden()
+            customViewCallback = null
+            showSidebar = true
+        }
+    }
+
+    BackHandler(enabled = customView != null) {
+        exitFullscreen()
+    }
+
     fun loadVideoInWebView(videoId: String) {
+        exitFullscreen()
         val watchUrl = "https://m.youtube.com/watch?v=$videoId"
         webViewRef?.loadUrl(watchUrl)
     }
@@ -137,10 +161,18 @@ fun KaraokeScreen() {
     }
 
     Row(modifier = Modifier.fillMaxSize().background(Color(0xFF0F1115))) {
-        Box(modifier = Modifier.weight(if (showSidebar) 0.68f else 1f).fillMaxHeight()) {
+        Box(
+            modifier = Modifier
+                .weight(if (showSidebar && customView == null) 0.68f else 1f)
+                .fillMaxHeight()
+        ) {
             AndroidView(
                 factory = { ctx ->
                     WebView(ctx).apply {
+                        layoutParams = FrameLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT
+                        )
                         setBackgroundColor(android.graphics.Color.BLACK)
                         settings.javaScriptEnabled = true
                         settings.domStorageEnabled = true
@@ -149,8 +181,30 @@ fun KaraokeScreen() {
                         settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
                         settings.userAgentString =
                             "Mozilla/5.0 (Linux; Android 14; SM-X216B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
-                        webChromeClient = WebChromeClient()
+                        webChromeClient = object : WebChromeClient() {
+                            override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
+                                if (customView != null) {
+                                    callback?.onCustomViewHidden()
+                                    return
+                                }
+                                customView = view
+                                customViewCallback = callback
+                                showSidebar = false
+                            }
+
+                            override fun onHideCustomView() {
+                                exitFullscreen()
+                            }
+                        }
                         webViewClient = object : WebViewClient() {
+                            override fun shouldOverrideUrlLoading(
+                                view: WebView?,
+                                request: WebResourceRequest?
+                            ): Boolean {
+                                val host = request?.url?.host.orEmpty()
+                                return !(host.contains("youtube.com") || host.contains("googlevideo.com") || host.contains("ytimg.com"))
+                            }
+
                             override fun onPageFinished(view: WebView?, url: String?) {
                                 super.onPageFinished(view, url)
                                 view?.evaluateJavascript(
@@ -180,7 +234,24 @@ fun KaraokeScreen() {
                 modifier = Modifier.fillMaxSize()
             )
 
-            if (currentSong == null) {
+            customView?.let { activeCustomView ->
+                AndroidView(
+                    factory = {
+                        (activeCustomView.parent as? ViewGroup)?.removeView(activeCustomView)
+                        activeCustomView.apply {
+                            layoutParams = FrameLayout.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT
+                            )
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black)
+                )
+            }
+
+            if (currentSong == null && customView == null) {
                 Column(
                     modifier = Modifier.align(Alignment.Center).padding(24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
@@ -203,36 +274,44 @@ fun KaraokeScreen() {
             }
 
             Row(
-                modifier = Modifier.align(Alignment.TopEnd).padding(12.dp),
+                modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                currentSong?.let { song ->
-                    FilledTonalButton(onClick = { openExternalPlayer(song.id) }) {
-                        Icon(Icons.Default.OpenInNew, contentDescription = null)
+                if (customView != null) {
+                    FilledTonalButton(onClick = { exitFullscreen() }) {
+                        Icon(Icons.Default.FullscreenExit, contentDescription = null)
                         Spacer(Modifier.width(4.dp))
-                        Text("Mở Brave")
+                        Text("Thoát full")
                     }
-                }
-                if (queue.isNotEmpty()) {
-                    FilledTonalButton(onClick = { playNextInQueue() }) {
-                        Icon(Icons.Default.SkipNext, contentDescription = null)
-                        Spacer(Modifier.width(4.dp))
-                        Text("Qua bài")
+                } else {
+                    currentSong?.let { song ->
+                        FilledTonalButton(onClick = { openExternalPlayer(song.id) }) {
+                            Icon(Icons.Default.OpenInNew, contentDescription = null)
+                            Spacer(Modifier.width(4.dp))
+                            Text("Mở Brave")
+                        }
                     }
-                }
-                FilledIconToggleButton(
-                    checked = showSidebar,
-                    onCheckedChange = { showSidebar = it }
-                ) {
-                    Icon(
-                        if (showSidebar) Icons.Default.ChevronRight else Icons.Default.QueueMusic,
-                        contentDescription = "Ẩn/Hiện danh sách"
-                    )
+                    if (queue.isNotEmpty()) {
+                        FilledTonalButton(onClick = { playNextInQueue() }) {
+                            Icon(Icons.Default.SkipNext, contentDescription = null)
+                            Spacer(Modifier.width(4.dp))
+                            Text("Qua bài")
+                        }
+                    }
+                    FilledIconToggleButton(
+                        checked = showSidebar,
+                        onCheckedChange = { showSidebar = it }
+                    ) {
+                        Icon(
+                            if (showSidebar) Icons.Default.ChevronRight else Icons.Default.QueueMusic,
+                            contentDescription = "Ẩn/Hiện danh sách"
+                        )
+                    }
                 }
             }
         }
 
-        if (showSidebar) {
+        if (showSidebar && customView == null) {
             Column(
                 modifier = Modifier
                     .weight(0.32f)
