@@ -1,7 +1,9 @@
 package com.example.karaokelite
 
 import android.annotation.SuppressLint
+import android.content.Context
 import android.content.Intent
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Bundle
 import android.view.View
@@ -80,58 +82,90 @@ fun KaraokeScreen() {
     var customView by remember { mutableStateOf<View?>(null) }
     var customViewCallback by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
 
+    fun ensureMediaVolume() {
+        try {
+            val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            val current = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+            if (current == 0) {
+                val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+                audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, (max * 0.6f).toInt().coerceAtLeast(1), 0)
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    val fullCss = """
+        header, ytm-pivot-bar, .mobile-topbar-header,
+        ytm-item-section-renderer, ytm-watch-metadata,
+        ytm-engagement-panel-section-list-renderer,
+        .related-chips-slot-wrapper, #comments, #secondary,
+        ytm-watch-next-secondary-results-renderer,
+        ytm-slim-video-metadata-section-renderer,
+        ytm-structured-description-content-renderer,
+        .watch-below-the-player { display: none !important; }
+        html, body, ytm-app, #app, ytm-watch, .watch-content,
+        ytm-watch-flexy, #player-container-id {
+            margin: 0 !important; padding: 0 !important;
+            width: 100% !important; height: 100% !important;
+            max-width: 100% !important; max-height: 100% !important;
+            display: block !important; background: #000 !important; overflow: hidden !important;
+        }
+        #player-control-container, .player-container, ytm-player,
+        .html5-video-player {
+            position: fixed !important; inset: 0 !important;
+            width: 100% !important; height: 100% !important;
+            max-width: 100% !important; max-height: 100% !important;
+            z-index: 9999 !important; background: #000 !important;
+        }
+        video {
+            width: 100% !important; height: 100% !important;
+            object-fit: contain !important; background: #000 !important;
+        }
+    """.trimIndent()
+
     fun injectPlayerEnhancements(view: WebView?, fullMode: Boolean) {
+        ensureMediaVolume()
+        val encodedCss = fullCss
+            .replace("\\", "\\\\")
+            .replace("`", "\\`")
+            .replace("\n", " ")
+
         view?.evaluateJavascript(
             """
             (function() {
                 window.__karaokeFullMode = $fullMode;
+                window.__karaokeCss = `$encodedCss`;
                 var styleId = 'karaoke-full-style';
-                var existing = document.getElementById(styleId);
-                if (window.__karaokeFullMode) {
-                    if (!existing) {
-                        var s = document.createElement('style');
-                        s.id = styleId;
-                        s.innerHTML = `
-                            header, ytm-pivot-bar, .mobile-topbar-header,
-                            ytm-item-section-renderer, ytm-watch-metadata,
-                            ytm-engagement-panel-section-list-renderer,
-                            .related-chips-slot-wrapper, #comments,
-                            ytm-slim-video-metadata-section-renderer { display: none !important; }
-                            html, body, ytm-app, #app, ytm-watch, .watch-content,
-                            ytm-watch-flexy, #player-container-id {
-                                margin: 0 !important; padding: 0 !important;
-                                width: 100% !important; height: 100% !important;
-                                max-width: 100% !important; max-height: 100% !important;
-                                background: #000 !important; overflow: hidden !important;
-                            }
-                            #player-control-container, .player-container, ytm-player,
-                            .html5-video-player {
-                                position: fixed !important; inset: 0 !important;
-                                width: 100% !important; height: 100% !important;
-                                max-height: 100% !important; z-index: 9999 !important;
-                            }
-                            video {
-                                width: 100% !important; height: 100% !important;
-                                object-fit: contain !important; background: #000 !important;
-                            }
-                        `;
-                        (document.head || document.documentElement).appendChild(s);
+
+                function applyCss() {
+                    var existing = document.getElementById(styleId);
+                    if (window.__karaokeFullMode) {
+                        if (!existing) {
+                            var s = document.createElement('style');
+                            s.id = styleId;
+                            s.textContent = window.__karaokeCss;
+                            (document.head || document.documentElement).appendChild(s);
+                        }
+                    } else if (existing) {
+                        existing.remove();
                     }
-                } else if (existing) {
-                    existing.remove();
                 }
 
                 function forcePlayAndAudio() {
+                    applyCss();
                     var selectors = [
                         'button[aria-label*="Unmute"]',
                         'button[aria-label*="Bật âm thanh"]',
                         'button[aria-label*="unmute"]',
+                        'button[aria-label*="mute" i]',
                         '.ytp-unmute',
-                        '.ytp-mute-button[aria-pressed="true"]'
+                        '.ytp-mute-button[aria-pressed="true"]',
+                        '.player-volume-button',
+                        '.ytm-autonav-toggle-button-container button'
                     ];
                     for (var i = 0; i < selectors.length; i++) {
                         var btn = document.querySelector(selectors[i]);
-                        if (btn) {
+                        if (btn && (btn.getAttribute('aria-pressed') === 'true' || /unmute|bật âm/i.test(btn.getAttribute('aria-label') || ''))) {
                             try { btn.click(); } catch(e) {}
                         }
                     }
@@ -140,6 +174,7 @@ fun KaraokeScreen() {
                     for (var j = 0; j < vids.length; j++) {
                         var v = vids[j];
                         try {
+                            v.removeAttribute('muted');
                             v.muted = false;
                             v.defaultMuted = false;
                             v.volume = 1.0;
@@ -155,26 +190,12 @@ fun KaraokeScreen() {
                             }, { once: true });
                         }
                     }
-
-                    if (vids.length === 0) {
-                        var bigPlay = document.querySelector(
-                            '.ytp-large-play-button, button.icon-button[aria-label*="Play"], button[aria-label*="Phát"]'
-                        );
-                        if (bigPlay) {
-                            try { bigPlay.click(); } catch(e) {}
-                        }
-                    }
                 }
 
                 forcePlayAndAudio();
 
                 if (!window.__karaokeObserver) {
                     window.__karaokeObserver = new MutationObserver(function() {
-                        if (window.__karaokeFullMode && !document.getElementById('karaoke-full-style')) {
-                            var s = document.createElement('style');
-                            s.id = 'karaoke-full-style';
-                            s.innerHTML = document.getElementById('karaoke-full-style')?.innerHTML || '';
-                        }
                         forcePlayAndAudio();
                     });
                     window.__karaokeObserver.observe(document.documentElement || document.body, {
@@ -188,7 +209,7 @@ fun KaraokeScreen() {
                 window.__karaokeTimer = setInterval(function() {
                     forcePlayAndAudio();
                     count++;
-                    if (count >= 25) {
+                    if (count >= 30) {
                         clearInterval(window.__karaokeTimer);
                         window.__karaokeTimer = null;
                     }
