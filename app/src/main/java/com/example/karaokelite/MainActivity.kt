@@ -84,9 +84,10 @@ fun KaraokeScreen() {
         view?.evaluateJavascript(
             """
             (function() {
+                window.__karaokeFullMode = $fullMode;
                 var styleId = 'karaoke-full-style';
                 var existing = document.getElementById(styleId);
-                if ($fullMode) {
+                if (window.__karaokeFullMode) {
                     if (!existing) {
                         var s = document.createElement('style');
                         s.id = styleId;
@@ -94,16 +95,20 @@ fun KaraokeScreen() {
                             header, ytm-pivot-bar, .mobile-topbar-header,
                             ytm-item-section-renderer, ytm-watch-metadata,
                             ytm-engagement-panel-section-list-renderer,
-                            .related-chips-slot-wrapper, #comments { display: none !important; }
-                            html, body, ytm-app, #app, ytm-watch, .watch-content {
+                            .related-chips-slot-wrapper, #comments,
+                            ytm-slim-video-metadata-section-renderer { display: none !important; }
+                            html, body, ytm-app, #app, ytm-watch, .watch-content,
+                            ytm-watch-flexy, #player-container-id {
                                 margin: 0 !important; padding: 0 !important;
-                                width: 100vw !important; height: 100vh !important;
+                                width: 100% !important; height: 100% !important;
+                                max-width: 100% !important; max-height: 100% !important;
                                 background: #000 !important; overflow: hidden !important;
                             }
-                            #player-control-container, .player-container, ytm-player {
+                            #player-control-container, .player-container, ytm-player,
+                            .html5-video-player {
                                 position: fixed !important; inset: 0 !important;
-                                width: 100vw !important; height: 100vh !important;
-                                max-height: 100vh !important; z-index: 9999 !important;
+                                width: 100% !important; height: 100% !important;
+                                max-height: 100% !important; z-index: 9999 !important;
                             }
                             video {
                                 width: 100% !important; height: 100% !important;
@@ -117,18 +122,28 @@ fun KaraokeScreen() {
                 }
 
                 function forcePlayAndAudio() {
-                    var unmuteBtn = document.querySelector(
-                        'button[aria-label*="Unmute"], button[aria-label*="Bật âm thanh"], .ytp-unmute'
-                    );
-                    if (unmuteBtn) {
-                        try { unmuteBtn.click(); } catch(e) {}
+                    var selectors = [
+                        'button[aria-label*="Unmute"]',
+                        'button[aria-label*="Bật âm thanh"]',
+                        'button[aria-label*="unmute"]',
+                        '.ytp-unmute',
+                        '.ytp-mute-button[aria-pressed="true"]'
+                    ];
+                    for (var i = 0; i < selectors.length; i++) {
+                        var btn = document.querySelector(selectors[i]);
+                        if (btn) {
+                            try { btn.click(); } catch(e) {}
+                        }
                     }
+
                     var vids = document.getElementsByTagName('video');
-                    for (var i = 0; i < vids.length; i++) {
-                        var v = vids[i];
-                        v.muted = false;
-                        v.defaultMuted = false;
-                        v.volume = 1.0;
+                    for (var j = 0; j < vids.length; j++) {
+                        var v = vids[j];
+                        try {
+                            v.muted = false;
+                            v.defaultMuted = false;
+                            v.volume = 1.0;
+                        } catch(e) {}
                         if (v.paused) {
                             var p = v.play();
                             if (p && p.catch) p.catch(function(){});
@@ -140,8 +155,11 @@ fun KaraokeScreen() {
                             }, { once: true });
                         }
                     }
+
                     if (vids.length === 0) {
-                        var bigPlay = document.querySelector('.ytp-large-play-button, button.icon-button[aria-label*="Play"], button[aria-label*="Phát"]');
+                        var bigPlay = document.querySelector(
+                            '.ytp-large-play-button, button.icon-button[aria-label*="Play"], button[aria-label*="Phát"]'
+                        );
                         if (bigPlay) {
                             try { bigPlay.click(); } catch(e) {}
                         }
@@ -149,12 +167,28 @@ fun KaraokeScreen() {
                 }
 
                 forcePlayAndAudio();
+
+                if (!window.__karaokeObserver) {
+                    window.__karaokeObserver = new MutationObserver(function() {
+                        if (window.__karaokeFullMode && !document.getElementById('karaoke-full-style')) {
+                            var s = document.createElement('style');
+                            s.id = 'karaoke-full-style';
+                            s.innerHTML = document.getElementById('karaoke-full-style')?.innerHTML || '';
+                        }
+                        forcePlayAndAudio();
+                    });
+                    window.__karaokeObserver.observe(document.documentElement || document.body, {
+                        childList: true,
+                        subtree: true
+                    });
+                }
+
                 if (window.__karaokeTimer) clearInterval(window.__karaokeTimer);
                 var count = 0;
                 window.__karaokeTimer = setInterval(function() {
                     forcePlayAndAudio();
                     count++;
-                    if (count >= 16) {
+                    if (count >= 25) {
                         clearInterval(window.__karaokeTimer);
                         window.__karaokeTimer = null;
                     }
@@ -247,7 +281,6 @@ fun KaraokeScreen() {
     }
 
     Row(modifier = Modifier.fillMaxSize().background(Color(0xFF0F1115))) {
-        // KHU VỰC PHÁT VIDEO BÊN TRÁI (Mặc định full khung trái, giữ danh sách bên phải)
         Box(
             modifier = Modifier
                 .weight(if (showSidebar) 0.68f else 1f)
@@ -291,6 +324,11 @@ fun KaraokeScreen() {
                             ): Boolean {
                                 val host = request?.url?.host.orEmpty()
                                 return !(host.contains("youtube.com") || host.contains("googlevideo.com") || host.contains("ytimg.com"))
+                            }
+
+                            override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
+                                super.doUpdateVisitedHistory(view, url, isReload)
+                                injectPlayerEnhancements(view, defaultFullPlayer)
                             }
 
                             override fun onPageFinished(view: WebView?, url: String?) {
@@ -349,7 +387,6 @@ fun KaraokeScreen() {
                 }
             }
 
-            // CỤM NÚT NỔI — luôn hiển thị (bật âm thanh + giữ phát khi đổi chế độ)
             Row(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
@@ -402,7 +439,6 @@ fun KaraokeScreen() {
             }
         }
 
-        // THANH DANH SÁCH BÀI HÁT BÊN PHẢI
         if (showSidebar) {
             Column(
                 modifier = Modifier
