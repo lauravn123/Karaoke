@@ -31,17 +31,24 @@ object YouTubeExtractor {
 
     private var apiKey: String = ""
 
+    private fun sanitizeKey(raw: String): String {
+        return raw.trim()
+            .removePrefix("[")
+            .removeSuffix("]")
+            .trim()
+    }
+
     fun init(context: Context) {
-        apiKey = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val saved = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .getString(KEY_API_KEY, "")
             .orEmpty()
-            .trim()
+        apiKey = sanitizeKey(saved)
     }
 
     fun getApiKey(): String = apiKey
 
     fun setApiKey(context: Context, key: String) {
-        apiKey = key.trim()
+        apiKey = sanitizeKey(key)
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putString(KEY_API_KEY, apiKey)
@@ -53,14 +60,15 @@ object YouTubeExtractor {
     }
 
     suspend fun searchKaraoke(query: String): List<KaraokeItem> = withContext(Dispatchers.IO) {
-        if (apiKey.isBlank()) {
-            throw IOException("Chưa nhập YouTube API Key (bấm biểu tượng cài đặt bên cạnh ô tìm)")
+        val cleanKey = sanitizeKey(apiKey)
+        if (cleanKey.isBlank() || !cleanKey.startsWith("AIza")) {
+            throw IOException("API Key không hợp lệ (bấm bánh răng để dán lại mã AIza...)")
         }
 
         val finalQuery = if (query.contains("karaoke", ignoreCase = true)) query else "$query karaoke"
         val encoded = URLEncoder.encode(finalQuery, "UTF-8")
-        val url = "[https://www.googleapis.com/youtube/v3/search](https://www.googleapis.com/youtube/v3/search)" +
-            "?part=snippet&type=video&maxResults=20&q=$encoded&key=$apiKey"
+        val url = "https://www.googleapis.com/youtube/v3/search" +
+            "?part=snippet&type=video&maxResults=20&q=$encoded&key=$cleanKey"
 
         val req = Request.Builder()
             .url(url)
