@@ -1,11 +1,13 @@
 package com.example.karaokelite
 
+import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.IOException
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
@@ -18,76 +20,140 @@ data class KaraokeItem(
 )
 
 object YouTubeExtractor {
+    private const val PREFS_NAME = "karaoke_prefs"
+    private const val KEY_BASE_URL = "api_base_url"
+
     private val client = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(25, TimeUnit.SECONDS)
+        .connectTimeout(12, TimeUnit.SECONDS)
+        .readTimeout(20, TimeUnit.SECONDS)
         .followRedirects(true)
         .build()
 
-    // Danh sách máy chủ Piped công cộng (tự động thử lần lượt nếu 1 cái lỗi)
-    private val instances = listOf(
+    // Danh sách ứng viên để người dùng chọn/thử nhanh (không cứng api.piped.ly)
+    val presetServers = listOf(
         "https://pipedapi.kavin.rocks",
         "https://pipedapi.adminforge.de",
         "https://pipedapi.r4fo.com",
-        "https://api.piped.yt"
+        "https://api.piped.yt",
+        "https://yewtu.be",
+        "https://inv.nadeko.net"
     )
 
-    fun init() {
-        // Không cần khởi tạo gì cho Piped API
-    }
+    private var currentBaseUrl: String = presetServers.first()
 
-    private fun fetchJson(path: String): String {
-        var lastError: Exception? = null
-        for (base in instances) {
-            try {
-                val request = Request.Builder()
-                    .url("$base$path")
-                    .header("User-Agent", "KaraokeLite/1.0")
-                    .build()
-                client.newCall(request).execute().use { response ->
-                    if (response.isSuccessful) {
-                        val body = response.body?.string()
-                        if (!body.isNullOrBlank()) return body
-                    }
-                }
-            } catch (e: Exception) {
-                lastError = e
+    fun init(context: Context? = null) {
+        if (context != null) {
+            val saved = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getString(KEY_BASE_URL, null)
+            if (!saved.isNullOrBlank()) {
+                currentBaseUrl = saved.trim().removeSuffix("/")
             }
         }
-        throw lastError ?: Exception("Không kết nối được máy chủ Piped nào")
+    }
+
+    fun getBaseUrl(): String = currentBaseUrl
+
+    fun setBaseUrl(context: Context, url: String) {
+        val cleaned = url.trim().removeSuffix("/")
+        if (cleaned.startsWith("http://") || cleaned.startsWith("https://")) {
+            currentBaseUrl = cleaned
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putString(KEY_BASE_URL, cleaned)
+                .apply()
+        }
+    }
+
+    private fun getRaw(url: String): String {
+        val req = Request.Builder()
+            .url(url)
+            .header("User-Agent", "Mozilla/5.0 (Android 14; Mobile; rv:126.0) Gecko/126.0 Firefox/126.0")
+            .header("Accept", "application/json")
+            .build()
+
+        client.newCall(req).execute().use { resp ->
+            val body = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) throw IOException("HTTP ${resp.code} ($url)")
+            val trimmed = body.trimStart()
+            if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) {
+                throw IOException("Không phải JSON ($url)")
+            }
+            return trimmed
+        }
+    }
+
+    private fun isInvidious(base: String): Boolean {
+        return base.contains("inv", ignoreCase = true) || base.contains("yewtu", ignoreCase = true)
     }
 
     suspend fun searchKaraoke(query: String): List<KaraokeItem> = withContext(Dispatchers.IO) {
         val finalQuery = if (query.contains("karaoke", ignoreCase = true)) query else "$query karaoke"
         val encoded = URLEncoder.encode(finalQuery, "UTF-8")
-        val jsonText = fetchJson("/search?q=$encoded&filter=videos")
 
-        val root = JSONObject(jsonText)
-        val items: JSONArray = root.optJSONArray("items") ?: JSONArray()
-        val results = mutableListOf<KaraokeItem>()
+        val candidates = listOf(currentBaseUrl) + presetServers.filter { it != currentBaseUrl }
+        var lastError: Exception? = null
 
-        for (i in 0 until items.length()) {
-            val obj = items.optJSONObject(i) ?: continue
-            val type = obj.optString("type", "stream")
-            if (type != "stream") continue
-
-            // Piped trả url dạng "/watch?v=VIDEO_ID"
-            val rawUrl = obj.optString("url", "")
-            val videoId = rawUrl.substringAfter("v=").substringBefore("&")
-            if (videoId.isBlank()) continue
-
-            results.add(
-                KaraokeItem(
-                    id = videoId,
-                    title = obj.optString("title", "Không rõ tiêu đề"),
-                    channel = obj.optString("uploaderName", ""),
-                    url = videoId, // Lưu videoId để truyền vào getPlayableStreamUrl
-                    durationSec = obj.optLong("duration", 0L)
-                )
-            )
-            if (results.size >= 20) break
+        for (base in candidates) {
+            try {
+                val url = if (isInvidious(base)) {
+                    "$base/api/v1/search?q=$encoded&type=video"
+                } else {
+                    "$base/search?q=$encoded&filter=videos"
+                }
+                val raw = getRaw(url)
+                val parsed = parseSearch(raw, isInvidious(base))
+                if (parsed.isNotEmpty()) {
+                    currentBaseUrl = base
+                    return@withContext parsed
+                }
+            } catch (e: Exception) {
+                lastError = e
+            }
         }
-        results
+        throw lastError ?: IOException("Không tìm thấy kết quả từ máy chủ nào")
+    }
+
+    private fun parseSearch(raw: String, invidious: Boolean): List<KaraokeItem> {
+        val results = mutableListOf<KaraokeItem>()
+        if (invidious && raw.trimStart().startsWith("[")) {
+            val arr = JSONArray(raw)
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                if (obj.optString("type") != "video") continue
+                val id = obj.optString("videoId", "")
+                if (id.isBlank()) continue
+                results.add(
+                    KaraokeItem(
+                        id = id,
+                        title = obj.optString("title", "Không rõ tiêu đề"),
+                        channel = obj.optString("author", ""),
+                        url = id,
+                        durationSec = obj.optLong("lengthSeconds", 0L)
+                    )
+                )
+                if (results.size >= 20) break
+            }
+        } else {
+            val root = JSONObject(raw)
+            val items = root.optJSONArray("items") ?: JSONArray()
+            for (i in 0 until items.length()) {
+                val obj = items.optJSONObject(i) ?: continue
+                if (obj.optString("type", "stream") != "stream") continue
+                val id = obj.optString("url", "").substringAfter("v=").substringBefore("&")
+                if (id.isBlank()) continue
+                results.add(
+                    KaraokeItem(
+                        id = id,
+                        title = obj.optString("title", "Không rõ tiêu đề"),
+                        channel = obj.optString("uploaderName", ""),
+                        url = id,
+                        durationSec = obj.optLong("duration", 0L)
+                    )
+                )
+                if (results.size >= 20) break
+            }
+        }
+        return results
     }
 
     suspend fun getPlayableStreamUrl(videoIdOrUrl: String): String? = withContext(Dispatchers.IO) {
@@ -97,33 +163,44 @@ object YouTubeExtractor {
             videoIdOrUrl
         }
 
-        val jsonText = fetchJson("/streams/$videoId")
-        val root = JSONObject(jsonText)
-
-        // 1. Ưu tiên luồng MP4 có sẵn cả hình + tiếng (videoOnly == false)
-        val videoStreams = root.optJSONArray("videoStreams") ?: JSONArray()
-        var bestUrl: String? = null
-        var bestHeight = -1
-
-        for (i in 0 until videoStreams.length()) {
-            val s = videoStreams.optJSONObject(i) ?: continue
-            val videoOnly = s.optBoolean("videoOnly", true)
-            val streamUrl = s.optString("url", "")
-            if (!videoOnly && streamUrl.isNotBlank()) {
-                val height = s.optInt("height", 0)
-                if (height > bestHeight) {
-                    bestHeight = height
-                    bestUrl = streamUrl
+        val candidates = listOf(currentBaseUrl) + presetServers.filter { it != currentBaseUrl }
+        for (base in candidates) {
+            try {
+                if (isInvidious(base)) {
+                    val raw = getRaw("$base/api/v1/videos/$videoId")
+                    val root = JSONObject(raw)
+                    val formats = root.optJSONArray("formatStreams") ?: JSONArray()
+                    for (i in 0 until formats.length()) {
+                        val f = formats.optJSONObject(i) ?: continue
+                        val u = f.optString("url", "")
+                        if (u.isNotBlank()) return@withContext u
+                    }
+                    val hls = root.optString("hlsUrl", "")
+                    if (hls.isNotBlank()) return@withContext hls
+                } else {
+                    val raw = getRaw("$base/streams/$videoId")
+                    val root = JSONObject(raw)
+                    val videoStreams = root.optJSONArray("videoStreams") ?: JSONArray()
+                    var bestUrl: String? = null
+                    var bestHeight = -1
+                    for (i in 0 until videoStreams.length()) {
+                        val s = videoStreams.optJSONObject(i) ?: continue
+                        if (!s.optBoolean("videoOnly", true)) {
+                            val u = s.optString("url", "")
+                            val h = s.optInt("height", 0)
+                            if (u.isNotBlank() && h > bestHeight) {
+                                bestHeight = h
+                                bestUrl = u
+                            }
+                        }
+                    }
+                    if (bestUrl != null) return@withContext bestUrl
+                    val hls = root.optString("hls", "")
+                    if (hls.isNotBlank()) return@withContext hls
                 }
+            } catch (_: Exception) {
             }
         }
-
-        // 2. Fallback: dùng HLS (m3u8) nếu không có luồng muxed
-        if (bestUrl == null) {
-            val hls = root.optString("hls", "")
-            if (hls.isNotBlank()) bestUrl = hls
-        }
-
-        bestUrl
+        null
     }
 }
