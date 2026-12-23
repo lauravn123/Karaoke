@@ -1,9 +1,12 @@
 package com.example.karaokelite
 
 import android.annotation.SuppressLint
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Toast
@@ -69,41 +72,21 @@ fun KaraokeScreen() {
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
 
     fun loadVideoInWebView(videoId: String) {
-        val html = """
-            <!DOCTYPE html>
-            <html>
-            <head>
-                <meta name="viewport" content="width=device-width, initial-scale=1.0">
-                <style>
-                    html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
-                    #player { width: 100%; height: 100%; }
-                </style>
-            </head>
-            <body>
-                <div id="player"></div>
-                <script src="https://www.youtube.com/iframe_api"></script>
-                <script>
-                    var player;
-                    function onYouTubeIframeAPIReady() {
-                        player = new YT.Player('player', {
-                            videoId: '$videoId',
-                            playerVars: { 'autoplay': 1, 'rel': 0, 'playsinline': 1 },
-                            events: {
-                                'onStateChange': function(event) {
-                                    if (event.data === YT.PlayerState.ENDED) {
-                                        if (window.AndroidBridge) {
-                                            window.AndroidBridge.onVideoEnded();
-                                        }
-                                    }
-                                }
-                            }
-                        });
-                    }
-                </script>
-            </body>
-            </html>
-        """.trimIndent()
-        webViewRef?.loadDataWithBaseURL("https://www.youtube.com", html, "text/html", "UTF-8", null)
+        val embedUrl =
+            "https://www.youtube-nocookie.com/embed/$videoId?autoplay=1&playsinline=1&rel=0&enablejsapi=1"
+        webViewRef?.loadUrl(embedUrl)
+    }
+
+    fun openExternalPlayer(videoId: String) {
+        val url = "https://www.youtube.com/watch?v=$videoId"
+        val braveIntent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+            setPackage("com.brave.browser")
+        }
+        try {
+            context.startActivity(braveIntent)
+        } catch (_: Exception) {
+            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        }
     }
 
     fun playSong(item: KaraokeItem) {
@@ -162,11 +145,33 @@ fun KaraokeScreen() {
             AndroidView(
                 factory = { ctx ->
                     WebView(ctx).apply {
+                        setBackgroundColor(android.graphics.Color.BLACK)
                         settings.javaScriptEnabled = true
                         settings.domStorageEnabled = true
+                        settings.databaseEnabled = true
                         settings.mediaPlaybackRequiresUserGesture = false
+                        settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+                        settings.userAgentString =
+                            "Mozilla/5.0 (Linux; Android 14; SM-X216B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
                         webChromeClient = WebChromeClient()
-                        webViewClient = WebViewClient()
+                        webViewClient = object : WebViewClient() {
+                            override fun onPageFinished(view: WebView?, url: String?) {
+                                super.onPageFinished(view, url)
+                                view?.evaluateJavascript(
+                                    """
+                                    (function() {
+                                        var vids = document.getElementsByTagName('video');
+                                        for (var i = 0; i < vids.length; i++) {
+                                            vids[i].addEventListener('ended', function() {
+                                                if (window.AndroidBridge) window.AndroidBridge.onVideoEnded();
+                                            }, { once: true });
+                                        }
+                                    })();
+                                    """.trimIndent(),
+                                    null
+                                )
+                            }
+                        }
                         addJavascriptInterface(
                             PlayerBridge {
                                 post { playNextInQueue() }
@@ -192,6 +197,13 @@ fun KaraokeScreen() {
                 modifier = Modifier.align(Alignment.TopEnd).padding(12.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                currentSong?.let { song ->
+                    FilledTonalButton(onClick = { openExternalPlayer(song.id) }) {
+                        Icon(Icons.Default.OpenInNew, contentDescription = null)
+                        Spacer(Modifier.width(4.dp))
+                        Text("Mở Brave")
+                    }
+                }
                 if (queue.isNotEmpty()) {
                     FilledTonalButton(onClick = { playNextInQueue() }) {
                         Icon(Icons.Default.SkipNext, contentDescription = null)
