@@ -175,13 +175,21 @@ fun KaraokeScreen() {
                 }
 
                 unmuteAndPlay();
-                setTimeout(unmuteAndPlay, 800);
-                setTimeout(unmuteAndPlay, 2000);
-                setTimeout(unmuteAndPlay, 4000);
+                setTimeout(unmuteAndPlay, 400);
+                setTimeout(unmuteAndPlay, 1200);
+                setTimeout(unmuteAndPlay, 2500);
             })();
             """.trimIndent(),
             null
         )
+    }
+
+    fun resumePlayerSmoothly() {
+        webViewRef?.let { wv ->
+            wv.onResume()
+            wv.resumeTimers()
+            wv.post { injectPlayerEnhancements(wv, defaultFullPlayer) }
+        }
     }
 
     fun exitFullscreen() {
@@ -272,59 +280,68 @@ fun KaraokeScreen() {
                 .fillMaxHeight()
                 .background(Color.Black)
         ) {
-            AndroidView(
-                factory = { ctx ->
-                    WebView(ctx).apply {
-                        layoutParams = FrameLayout.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                            ViewGroup.LayoutParams.MATCH_PARENT
-                        )
-                        settings.javaScriptEnabled = true
-                        settings.domStorageEnabled = true
-                        settings.databaseEnabled = true
-                        settings.mediaPlaybackRequiresUserGesture = false
-                        settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
-                        settings.userAgentString =
-                            "Mozilla/5.0 (Linux; Android 14; SM-X216B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
-                        webChromeClient = object : WebChromeClient() {
-                            override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
-                                if (customView != null) {
-                                    callback?.onCustomViewHidden()
-                                    return
+            key(Unit) {
+                AndroidView(
+                    factory = { ctx ->
+                        WebView(ctx).apply {
+                            layoutParams = FrameLayout.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT
+                            )
+                            settings.javaScriptEnabled = true
+                            settings.domStorageEnabled = true
+                            settings.databaseEnabled = true
+                            settings.mediaPlaybackRequiresUserGesture = false
+                            settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+                            settings.userAgentString =
+                                "Mozilla/5.0 (Linux; Android 14; SM-X216B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+                            webChromeClient = object : WebChromeClient() {
+                                override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
+                                    if (customView != null) {
+                                        callback?.onCustomViewHidden()
+                                        return
+                                    }
+                                    customView = view
+                                    customViewCallback = callback
                                 }
-                                customView = view
-                                customViewCallback = callback
-                            }
 
-                            override fun onHideCustomView() {
-                                exitFullscreen()
+                                override fun onHideCustomView() {
+                                    exitFullscreen()
+                                }
                             }
-                        }
-                        webViewClient = object : WebViewClient() {
-                            override fun shouldOverrideUrlLoading(
-                                view: WebView?,
-                                request: WebResourceRequest?
-                            ): Boolean {
-                                val host = request?.url?.host.orEmpty()
-                                return !(host.contains("youtube.com") || host.contains("googlevideo.com") || host.contains("ytimg.com"))
-                            }
+                            webViewClient = object : WebViewClient() {
+                                override fun shouldOverrideUrlLoading(
+                                    view: WebView?,
+                                    request: WebResourceRequest?
+                                ): Boolean {
+                                    val host = request?.url?.host.orEmpty()
+                                    return !(host.contains("youtube.com") || host.contains("googlevideo.com") || host.contains("ytimg.com"))
+                                }
 
-                            override fun onPageFinished(view: WebView?, url: String?) {
-                                super.onPageFinished(view, url)
-                                injectPlayerEnhancements(view, defaultFullPlayer)
+                                override fun onPageFinished(view: WebView?, url: String?) {
+                                    super.onPageFinished(view, url)
+                                    injectPlayerEnhancements(view, defaultFullPlayer)
+                                }
                             }
+                            addJavascriptInterface(
+                                PlayerBridge {
+                                    post { playNextInQueue() }
+                                },
+                                "AndroidBridge"
+                            )
+                            webViewRef = this
                         }
-                        addJavascriptInterface(
-                            PlayerBridge {
-                                post { playNextInQueue() }
-                            },
-                            "AndroidBridge"
-                        )
-                        webViewRef = this
-                    }
-                },
-                modifier = Modifier.fillMaxSize()
-            )
+                    },
+                    update = { view ->
+                        view.post {
+                            view.onResume()
+                            view.resumeTimers()
+                            injectPlayerEnhancements(view, defaultFullPlayer)
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
 
             customView?.let { activeCustomView ->
                 AndroidView(
@@ -405,7 +422,10 @@ fun KaraokeScreen() {
 
                 FilledIconToggleButton(
                     checked = showSidebar,
-                    onCheckedChange = { showSidebar = it }
+                    onCheckedChange = { checked ->
+                        showSidebar = checked
+                        resumePlayerSmoothly()
+                    }
                 ) {
                     Icon(
                         if (showSidebar) Icons.Default.ChevronRight else Icons.Default.QueueMusic,
