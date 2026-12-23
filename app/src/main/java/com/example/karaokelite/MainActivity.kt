@@ -1,11 +1,14 @@
 package com.example.karaokelite
 
-import android.net.Uri
+import android.annotation.SuppressLint
 import android.os.Bundle
+import android.webkit.JavascriptInterface
+import android.webkit.WebChromeClient
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.annotation.OptIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -25,11 +28,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.media3.common.MediaItem
-import androidx.media3.common.Player
-import androidx.media3.common.util.UnstableApi
-import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -44,7 +42,14 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-@OptIn(UnstableApi::class)
+class PlayerBridge(private val onEnded: () -> Unit) {
+    @JavascriptInterface
+    fun onVideoEnded() {
+        onEnded()
+    }
+}
+
+@SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun KaraokeScreen() {
     val context = LocalContext.current
@@ -54,37 +59,56 @@ fun KaraokeScreen() {
     var activeTab by remember { mutableIntStateOf(0) }
     var searchQuery by remember { mutableStateOf("") }
     var isSearching by remember { mutableStateOf(false) }
-    var isLoadingStream by remember { mutableStateOf(false) }
+
+    var showKeyDialog by remember { mutableStateOf(YouTubeExtractor.getApiKey().isBlank()) }
+    var keyInput by remember { mutableStateOf(YouTubeExtractor.getApiKey()) }
 
     var searchResults by remember { mutableStateOf<List<KaraokeItem>>(emptyList()) }
     val queue = remember { mutableStateListOf<KaraokeItem>() }
     var currentSong by remember { mutableStateOf<KaraokeItem?>(null) }
+    var webViewRef by remember { mutableStateOf<WebView?>(null) }
 
-    val exoPlayer = remember {
-        ExoPlayer.Builder(context).build().apply {
-            playWhenReady = true
-        }
+    fun loadVideoInWebView(videoId: String) {
+        val html = """
+            <!DOCTYPE html>
+            <html>
+            <head>
+                <meta name="viewport" content="width=device-width, initial-scale=1.0">
+                <style>
+                    html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
+                    #player { width: 100%; height: 100%; }
+                </style>
+            </head>
+            <body>
+                <div id="player"></div>
+                <script src="https://www.youtube.com/iframe_api"></script>
+                <script>
+                    var player;
+                    function onYouTubeIframeAPIReady() {
+                        player = new YT.Player('player', {
+                            videoId: '$videoId',
+                            playerVars: { 'autoplay': 1, 'rel': 0, 'playsinline': 1 },
+                            events: {
+                                'onStateChange': function(event) {
+                                    if (event.data === YT.PlayerState.ENDED) {
+                                        if (window.AndroidBridge) {
+                                            window.AndroidBridge.onVideoEnded();
+                                        }
+                                    }
+                                }
+                            }
+                        });
+                    }
+                </script>
+            </body>
+            </html>
+        """.trimIndent()
+        webViewRef?.loadDataWithBaseURL("https://www.youtube.com", html, "text/html", "UTF-8", null)
     }
 
     fun playSong(item: KaraokeItem) {
-        scope.launch {
-            isLoadingStream = true
-            try {
-                val streamUrl = YouTubeExtractor.getPlayableStreamUrl(item.url)
-                if (!streamUrl.isNullOrBlank()) {
-                    currentSong = item
-                    exoPlayer.setMediaItem(MediaItem.fromUri(Uri.parse(streamUrl)))
-                    exoPlayer.prepare()
-                    exoPlayer.play()
-                } else {
-                    Toast.makeText(context, "Không lấy được luồng video", Toast.LENGTH_SHORT).show()
-                }
-            } catch (e: Exception) {
-                Toast.makeText(context, "Lỗi: ${e.message}", Toast.LENGTH_SHORT).show()
-            } finally {
-                isLoadingStream = false
-            }
-        }
+        currentSong = item
+        loadVideoInWebView(item.id)
     }
 
     fun playNextInQueue() {
@@ -94,46 +118,73 @@ fun KaraokeScreen() {
         }
     }
 
-    DisposableEffect(exoPlayer) {
-        val listener = object : Player.Listener {
-            override fun onPlaybackStateChanged(state: Int) {
-                if (state == Player.STATE_ENDED) {
-                    playNextInQueue()
+    if (showKeyDialog) {
+        AlertDialog(
+            onDismissRequest = { if (YouTubeExtractor.getApiKey().isNotBlank()) showKeyDialog = false },
+            title = { Text("Cài đặt YouTube API Key") },
+            text = {
+                Column {
+                    Text(
+                        "Dán API Key của YouTube Data API v3 để tìm bài trực tiếp trong app.",
+                        fontSize = 13.sp,
+                        color = Color(0xFF94A3B8)
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = keyInput,
+                        onValueChange = { keyInput = it },
+                        placeholder = { Text("AIzaSy...") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    YouTubeExtractor.setApiKey(context, keyInput)
+                    showKeyDialog = false
+                    Toast.makeText(context, "Đã lưu API Key", Toast.LENGTH_SHORT).show()
+                }) {
+                    Text("Lưu")
+                }
+            },
+            dismissButton = {
+                if (YouTubeExtractor.getApiKey().isNotBlank()) {
+                    TextButton(onClick = { showKeyDialog = false }) { Text("Đóng") }
                 }
             }
-        }
-        exoPlayer.addListener(listener)
-        onDispose {
-            exoPlayer.removeListener(listener)
-            exoPlayer.release()
-        }
+        )
     }
 
     Row(modifier = Modifier.fillMaxSize().background(Color(0xFF0F1115))) {
+        // KHU VỰC PHÁT VIDEO (Trái)
         Box(modifier = Modifier.weight(if (showSidebar) 0.68f else 1f).fillMaxHeight()) {
             AndroidView(
                 factory = { ctx ->
-                    PlayerView(ctx).apply {
-                        player = exoPlayer
-                        useController = true
+                    WebView(ctx).apply {
+                        settings.javaScriptEnabled = true
+                        settings.domStorageEnabled = true
+                        settings.mediaPlaybackRequiresUserGesture = false
+                        webChromeClient = WebChromeClient()
+                        webViewClient = WebViewClient()
+                        addJavascriptInterface(
+                            PlayerBridge {
+                                post { playNextInQueue() }
+                            },
+                            "AndroidBridge"
+                        )
+                        webViewRef = this
                     }
                 },
                 modifier = Modifier.fillMaxSize()
             )
 
-            if (currentSong == null && !isLoadingStream) {
+            if (currentSong == null) {
                 Text(
                     text = "Tìm & ghim bài karaoke ở thanh bên để bắt đầu",
                     color = Color.White.copy(alpha = 0.7f),
                     fontSize = 18.sp,
                     modifier = Modifier.align(Alignment.Center)
-                )
-            }
-
-            if (isLoadingStream) {
-                CircularProgressIndicator(
-                    modifier = Modifier.align(Alignment.Center),
-                    color = Color(0xFF38BDF8)
                 )
             }
 
@@ -160,6 +211,7 @@ fun KaraokeScreen() {
             }
         }
 
+        // THANH BÊN LỀ (Phải)
         if (showSidebar) {
             Column(
                 modifier = Modifier
@@ -188,11 +240,16 @@ fun KaraokeScreen() {
                         OutlinedTextField(
                             value = searchQuery,
                             onValueChange = { searchQuery = it },
-                            placeholder = { Text("Nhập tên bài hát...", maxLines = 1) },
+                            placeholder = { Text("Nhập tên bài...", maxLines = 1) },
                             singleLine = true,
                             modifier = Modifier.weight(1f)
                         )
-                        Spacer(Modifier.width(6.dp))
+                        IconButton(onClick = {
+                            keyInput = YouTubeExtractor.getApiKey()
+                            showKeyDialog = true
+                        }) {
+                            Icon(Icons.Default.Settings, contentDescription = "API Key", tint = Color(0xFF94A3B8))
+                        }
                         Button(
                             onClick = {
                                 if (searchQuery.isNotBlank()) {
@@ -201,7 +258,7 @@ fun KaraokeScreen() {
                                         try {
                                             searchResults = YouTubeExtractor.searchKaraoke(searchQuery)
                                         } catch (e: Exception) {
-                                            Toast.makeText(context, "Lỗi tìm kiếm: ${e.message}", Toast.LENGTH_SHORT).show()
+                                            Toast.makeText(context, e.message ?: "Lỗi tìm kiếm", Toast.LENGTH_LONG).show()
                                         } finally {
                                             isSearching = false
                                         }
@@ -228,9 +285,7 @@ fun KaraokeScreen() {
                                         .fillMaxWidth()
                                         .background(Color(0xFF222631), RoundedCornerShape(8.dp))
                                         .clickable {
-                                            if (currentSong == null) {
-                                                playSong(item)
-                                            } else {
+                                            if (currentSong == null) playSong(item) else {
                                                 queue.add(item)
                                                 Toast.makeText(context, "Đã ghim vào danh sách", Toast.LENGTH_SHORT).show()
                                             }
@@ -248,7 +303,7 @@ fun KaraokeScreen() {
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         Text(
-                                            "${item.channel} • ${formatTime(item.durationSec)}",
+                                            item.channel,
                                             color = Color(0xFF94A3B8),
                                             fontSize = 11.sp,
                                             maxLines = 1
@@ -296,9 +351,10 @@ fun KaraokeScreen() {
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         Text(
-                                            formatTime(item.durationSec),
+                                            item.channel,
                                             color = Color(0xFF94A3B8),
-                                            fontSize = 11.sp
+                                            fontSize = 11.sp,
+                                            maxLines = 1
                                         )
                                     }
                                     if (index > 0) {
@@ -320,11 +376,4 @@ fun KaraokeScreen() {
             }
         }
     }
-}
-
-private fun formatTime(seconds: Long): String {
-    if (seconds <= 0) return "--:--"
-    val m = seconds / 60
-    val s = seconds % 60
-    return "%d:%02d".format(m, s)
 }
