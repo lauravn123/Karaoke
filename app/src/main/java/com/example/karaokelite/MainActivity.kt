@@ -64,6 +64,7 @@ fun KaraokeScreen() {
     val scope = rememberCoroutineScope()
 
     var showSidebar by remember { mutableStateOf(true) }
+    var defaultFullPlayer by remember { mutableStateOf(true) }
     var activeTab by remember { mutableIntStateOf(0) }
     var searchQuery by remember { mutableStateOf("") }
     var isSearching by remember { mutableStateOf(false) }
@@ -79,6 +80,91 @@ fun KaraokeScreen() {
     var customView by remember { mutableStateOf<View?>(null) }
     var customViewCallback by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
 
+    fun injectPlayerEnhancements(view: WebView?, fullMode: Boolean) {
+        view?.evaluateJavascript(
+            """
+            (function() {
+                var styleId = 'karaoke-full-style';
+                var existing = document.getElementById(styleId);
+                if ($fullMode) {
+                    if (!existing) {
+                        var s = document.createElement('style');
+                        s.id = styleId;
+                        s.innerHTML = `
+                            header, ytm-pivot-bar, .mobile-topbar-header,
+                            ytm-item-section-renderer, ytm-watch-metadata,
+                            ytm-engagement-panel-section-list-renderer,
+                            .related-chips-slot-wrapper, #comments { display: none !important; }
+                            html, body, ytm-app, #app, ytm-watch, .watch-content {
+                                margin: 0 !important; padding: 0 !important;
+                                width: 100vw !important; height: 100vh !important;
+                                background: #000 !important; overflow: hidden !important;
+                            }
+                            #player-control-container, .player-container, ytm-player {
+                                position: fixed !important; inset: 0 !important;
+                                width: 100vw !important; height: 100vh !important;
+                                max-height: 100vh !important; z-index: 9999 !important;
+                            }
+                            video {
+                                width: 100% !important; height: 100% !important;
+                                object-fit: contain !important; background: #000 !important;
+                            }
+                        `;
+                        (document.head || document.documentElement).appendChild(s);
+                    }
+                } else if (existing) {
+                    existing.remove();
+                }
+
+                function forcePlayAndAudio() {
+                    var unmuteBtn = document.querySelector(
+                        'button[aria-label*="Unmute"], button[aria-label*="Bật âm thanh"], .ytp-unmute'
+                    );
+                    if (unmuteBtn) {
+                        try { unmuteBtn.click(); } catch(e) {}
+                    }
+                    var vids = document.getElementsByTagName('video');
+                    for (var i = 0; i < vids.length; i++) {
+                        var v = vids[i];
+                        v.muted = false;
+                        v.defaultMuted = false;
+                        v.volume = 1.0;
+                        if (v.paused) {
+                            var p = v.play();
+                            if (p && p.catch) p.catch(function(){});
+                        }
+                        if (!v.dataset.endedHooked) {
+                            v.dataset.endedHooked = '1';
+                            v.addEventListener('ended', function() {
+                                if (window.AndroidBridge) window.AndroidBridge.onVideoEnded();
+                            }, { once: true });
+                        }
+                    }
+                    if (vids.length === 0) {
+                        var bigPlay = document.querySelector('.ytp-large-play-button, button.icon-button[aria-label*="Play"], button[aria-label*="Phát"]');
+                        if (bigPlay) {
+                            try { bigPlay.click(); } catch(e) {}
+                        }
+                    }
+                }
+
+                forcePlayAndAudio();
+                if (window.__karaokeTimer) clearInterval(window.__karaokeTimer);
+                var count = 0;
+                window.__karaokeTimer = setInterval(function() {
+                    forcePlayAndAudio();
+                    count++;
+                    if (count >= 16) {
+                        clearInterval(window.__karaokeTimer);
+                        window.__karaokeTimer = null;
+                    }
+                }, 400);
+            })();
+            """.trimIndent(),
+            null
+        )
+    }
+
     fun exitFullscreen() {
         val view = customView
         if (view != null) {
@@ -87,6 +173,7 @@ fun KaraokeScreen() {
             customViewCallback?.onCustomViewHidden()
             customViewCallback = null
         }
+        injectPlayerEnhancements(webViewRef, defaultFullPlayer)
     }
 
     BackHandler(enabled = customView != null) {
@@ -160,7 +247,7 @@ fun KaraokeScreen() {
     }
 
     Row(modifier = Modifier.fillMaxSize().background(Color(0xFF0F1115))) {
-        // KHU VỰC PHÁT VIDEO BÊN TRÁI (Fullscreen chỉ nằm gọn trong khung này)
+        // KHU VỰC PHÁT VIDEO BÊN TRÁI (Mặc định full khung trái, giữ danh sách bên phải)
         Box(
             modifier = Modifier
                 .weight(if (showSidebar) 0.68f else 1f)
@@ -188,9 +275,9 @@ fun KaraokeScreen() {
                                     callback?.onCustomViewHidden()
                                     return
                                 }
-                                // Giữ nguyên showSidebar = true để danh sách bài hát bên phải vẫn hiển thị
                                 customView = view
                                 customViewCallback = callback
+                                post { injectPlayerEnhancements(this@apply, true) }
                             }
 
                             override fun onHideCustomView() {
@@ -208,43 +295,7 @@ fun KaraokeScreen() {
 
                             override fun onPageFinished(view: WebView?, url: String?) {
                                 super.onPageFinished(view, url)
-                                view?.evaluateJavascript(
-                                    """
-                                    (function() {
-                                        function ensureAudioAndEvents() {
-                                            var vids = document.getElementsByTagName('video');
-                                            for (var i = 0; i < vids.length; i++) {
-                                                var v = vids[i];
-                                                // Luôn bật âm thanh mặc định khi tải/qua bài
-                                                v.muted = false;
-                                                v.volume = 1.0;
-                                                if (v.paused) {
-                                                    v.play().catch(function(){});
-                                                }
-                                                if (!v.dataset.endedHooked) {
-                                                    v.dataset.endedHooked = '1';
-                                                    v.addEventListener('ended', function() {
-                                                        if (window.AndroidBridge) window.AndroidBridge.onVideoEnded();
-                                                    }, { once: true });
-                                                }
-                                            }
-                                            // Tự bấm nút bỏ tắt tiếng nếu giao diện m.youtube.com hiện nút unmute
-                                            var unmuteBtn = document.querySelector('button[aria-label*="Unmute"], button[aria-label*="Bật âm thanh"], .ytp-unmute');
-                                            if (unmuteBtn) {
-                                                unmuteBtn.click();
-                                            }
-                                        }
-                                        ensureAudioAndEvents();
-                                        var tries = 0;
-                                        var timer = setInterval(function() {
-                                            ensureAudioAndEvents();
-                                            tries++;
-                                            if (tries >= 12) clearInterval(timer);
-                                        }, 500);
-                                    })();
-                                    """.trimIndent(),
-                                    null
-                                )
+                                injectPlayerEnhancements(view, defaultFullPlayer)
                             }
                         }
                         addJavascriptInterface(
@@ -259,7 +310,6 @@ fun KaraokeScreen() {
                 modifier = Modifier.fillMaxSize()
             )
 
-            // Lớp phủ video toàn màn hình — chỉ chiếm 100% của Box bên trái
             customView?.let { activeCustomView ->
                 AndroidView(
                     factory = {
@@ -299,20 +349,30 @@ fun KaraokeScreen() {
                 }
             }
 
-            // CỤM NÚT NỔI — luôn hiển thị đè lên khung video (kể cả khi full bên YouTube)
+            // CỤM NÚT NỔI — luôn hiển thị (bật âm thanh + giữ phát khi đổi chế độ)
             Row(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .padding(12.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                if (customView != null) {
-                    FilledTonalButton(onClick = { exitFullscreen() }) {
-                        Icon(Icons.Default.FullscreenExit, contentDescription = null)
-                        Spacer(Modifier.width(4.dp))
-                        Text("Thu nhỏ")
+                FilledTonalButton(onClick = {
+                    if (customView != null) {
+                        exitFullscreen()
+                    } else {
+                        defaultFullPlayer = !defaultFullPlayer
+                        injectPlayerEnhancements(webViewRef, defaultFullPlayer)
                     }
-                } else {
+                }) {
+                    Icon(
+                        if (customView != null || defaultFullPlayer) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
+                        contentDescription = null
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(if (customView != null || defaultFullPlayer) "Thu nhỏ" else "Full khung")
+                }
+
+                if (customView == null) {
                     currentSong?.let { song ->
                         FilledTonalButton(onClick = { openExternalPlayer(song.id) }) {
                             Icon(Icons.Default.OpenInNew, contentDescription = null)
@@ -321,6 +381,7 @@ fun KaraokeScreen() {
                         }
                     }
                 }
+
                 if (queue.isNotEmpty()) {
                     FilledTonalButton(onClick = { playNextInQueue() }) {
                         Icon(Icons.Default.SkipNext, contentDescription = null)
@@ -328,6 +389,7 @@ fun KaraokeScreen() {
                         Text("Qua bài")
                     }
                 }
+
                 FilledIconToggleButton(
                     checked = showSidebar,
                     onCheckedChange = { showSidebar = it }
@@ -340,7 +402,7 @@ fun KaraokeScreen() {
             }
         }
 
-        // THANH DANH SÁCH BÀI HÁT BÊN PHẢI (luôn giữ hiển thị khi full bên YouTube)
+        // THANH DANH SÁCH BÀI HÁT BÊN PHẢI
         if (showSidebar) {
             Column(
                 modifier = Modifier
